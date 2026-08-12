@@ -1,0 +1,198 @@
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+
+local BoostEnabled = false
+local CurrentLevel = 1
+local BoostConnection = nil
+local CurrentPower = 0
+local LastApply = 0
+
+local Levels = {
+	[1] = {Name = "Nível 1 (Leve)", Power = 1.80},
+	[2] = {Name = "Nível 2 (Médio)", Power = 2.40},
+	[3] = {Name = "Nível 3 (Forte)", Power = 3.10},
+	[4] = {Name = "Nível 4 (Alto)", Power = 3.90},
+	[5] = {Name = "Nível 5 (Máximo)", Power = 4.80},
+}
+
+local function GetVehicle()
+	local seat = Humanoid.SeatPart
+	if seat and (seat:IsA("VehicleSeat") or seat:IsA("Seat")) then
+		return seat.Parent
+	end
+	return nil
+end
+
+local function GetChassis(vehicle)
+	return vehicle.PrimaryPart
+		or vehicle:FindFirstChild("Chassis")
+		or vehicle:FindFirstChild("Body")
+		or vehicle:FindFirstChild("Base")
+		or vehicle:FindFirstChildWhichIsA("BasePart")
+end
+
+local function ApplyBoost(dt)
+	local vehicle = GetVehicle()
+	if not vehicle then
+		CurrentPower = 0
+		return
+	end
+
+	local chassis = GetChassis(vehicle)
+	if not chassis then
+		CurrentPower = 0
+		return
+	end
+
+	local accelerating = UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.Up)
+	local vel = chassis.AssemblyLinearVelocity
+	local horizontalSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+
+	local softCap = 165
+	local hardCap = 230
+
+	if horizontalSpeed > hardCap then
+		CurrentPower = 0
+		return
+	end
+
+	local desired = 0
+	if BoostEnabled and accelerating and horizontalSpeed > 3 then
+		desired = Levels[CurrentLevel].Power
+
+		-- Mais forte no começo, reduz mais cedo para não matar as marchas altas
+		if horizontalSpeed > softCap then
+			local fade = 1 - ((horizontalSpeed - softCap) / (hardCap - softCap))
+			desired = desired * math.clamp(fade, 0.15, 1)
+		end
+	end
+
+	local rate = accelerating and 2.4 or 7.0
+	CurrentPower = CurrentPower + (desired - CurrentPower) * math.min(rate * dt, 1)
+
+	if CurrentPower < 0.05 then
+		CurrentPower = 0
+		return
+	end
+
+	if tick() - LastApply < 0.028 then
+		return
+	end
+	LastApply = tick()
+
+	local look = chassis.CFrame.LookVector
+	local extra = Vector3.new(look.X * CurrentPower, 0, look.Z * CurrentPower)
+	chassis.AssemblyLinearVelocity = vel + extra
+end
+
+local function StartBoost()
+	if BoostConnection then
+		BoostConnection:Disconnect()
+	end
+	BoostConnection = RunService.Heartbeat:Connect(function(dt)
+		if BoostEnabled or CurrentPower > 0 then
+			ApplyBoost(dt)
+		end
+	end)
+end
+
+local function StopBoost()
+	if BoostConnection then
+		BoostConnection:Disconnect()
+		BoostConnection = nil
+	end
+	CurrentPower = 0
+end
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+	Character = char
+	Humanoid = char:WaitForChild("Humanoid")
+	CurrentPower = 0
+end)
+
+local Window = Rayfield:CreateWindow({
+	Name = "TURBO GRID",
+	LoadingTitle = "Turbo Grid",
+	LoadingSubtitle = "Boost Agressivo",
+	Theme = "DarkBlue",
+	ConfigurationSaving = {
+		Enabled = true,
+		FolderName = "TurboGrid",
+		FileName = "Config"
+	},
+	KeySystem = false
+})
+
+local Tab = Window:CreateTab("Boost", 6026568198)
+
+Tab:CreateToggle({
+	Name = "Ativar Boost",
+	CurrentValue = false,
+	Flag = "Boost",
+	Callback = function(Value)
+		BoostEnabled = Value
+		if Value then
+			StartBoost()
+			Rayfield:Notify({
+				Title = "Boost",
+				Content = Levels[CurrentLevel].Name,
+				Duration = 2
+			})
+		else
+			StopBoost()
+			Rayfield:Notify({
+				Title = "Boost",
+				Content = "Desativado",
+				Duration = 2
+			})
+		end
+	end
+})
+
+Tab:CreateDropdown({
+	Name = "Nível de Potência",
+	Options = {
+		"Nível 1 (Leve)",
+		"Nível 2 (Médio)",
+		"Nível 3 (Forte)",
+		"Nível 4 (Alto)",
+		"Nível 5 (Máximo)"
+	},
+	CurrentOption = {"Nível 1 (Leve)"},
+	MultipleOptions = false,
+	Flag = "Level",
+	Callback = function(Option)
+		local selected = Option[1]
+		for i, data in pairs(Levels) do
+			if data.Name == selected then
+				CurrentLevel = i
+				Rayfield:Notify({
+					Title = "Nível",
+					Content = selected,
+					Duration = 1.5
+				})
+				break
+			end
+		end
+	end
+})
+
+Tab:CreateButton({
+	Name = "Desativar Boost",
+	Callback = function()
+		BoostEnabled = false
+		StopBoost()
+		Rayfield:Notify({
+			Title = "Reset",
+			Content = "Boost desligado",
+			Duration = 2
+		})
+	end
+})
